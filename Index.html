@@ -1,0 +1,300 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CRDi OBD Dashboard</title>
+<style>
+:root{--bg:#f4f5f7;--cd:#fff;--tx:#14181f;--mu:#6b7380;--ac:#0b6bcb;--wn:#c62828;--bd:#dde1e7}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1318;--cd:#181e26;--tx:#e8ecf2;--mu:#8b95a5;--ac:#5aa9ff;--wn:#ff6b6b;--bd:#2a323d}}
+*{box-sizing:border-box}body{margin:0;padding:calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));font:14px system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+h1{font-size:17px;margin:0 0 8px}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button,input{font:inherit;padding:7px 11px;border-radius:8px;border:1px solid var(--bd);background:var(--cd);color:var(--tx)}
+button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(--ac)}button:disabled{opacity:.5}
+#st{color:var(--mu);margin:8px 0}
+#al{display:flex;flex-wrap:wrap;gap:6px;min-height:28px;margin-bottom:8px}
+.chip{background:var(--wn);color:#fff;padding:4px 10px;border-radius:99px;font-size:13px}
+#g{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.t{background:var(--cd);border:1px solid var(--bd);border-radius:10px;padding:8px}
+.t b{display:block;font-size:12px;color:var(--mu);font-weight:500}
+.t span{font-size:24px;font-weight:600}.t small{color:var(--mu);margin-left:4px}
+canvas{width:100%;height:34px;display:block;margin-top:4px}
+table{border-collapse:collapse;margin-top:10px}td{padding:2px 12px 2px 0;font-family:ui-monospace,monospace}
+pre{max-height:140px;overflow:auto;background:var(--cd);border:1px solid var(--bd);border-radius:8px;padding:8px;font-size:12px}
+h2{font-size:15px;margin:20px 0 6px}h3{font-size:14px;margin:12px 0 4px}select{font:inherit;padding:7px;border-radius:8px;border:1px solid var(--bd);background:var(--cd);color:var(--tx)}
+@media(pointer:coarse){button,input,select{min-height:44px}}table{display:block;overflow-x:auto;max-width:100%}details{margin:14px 0 6px}summary{font-size:15px;font-weight:600;cursor:pointer;margin-bottom:8px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}#wrap{display:grid;grid-template-columns:minmax(0,1fr) 350px;gap:16px;align-items:start}#an{position:sticky;top:8px;background:var(--cd);border:1px solid var(--bd);border-radius:12px;padding:12px;max-height:calc(100vh - 16px);overflow:auto}#an h2{margin:0 0 8px}.ar{border-left:4px solid var(--bd);padding:6px 9px;margin:6px 0;background:var(--bg);border-radius:6px}.ar b{display:block;font-size:13px}.ar span{font-size:12.5px;color:var(--mu)}.ar.ok{border-color:#1b8a3a}.ar.wa{border-color:#e0a100}.ar.bd{border-color:var(--wn)}@media(max-width:900px){#wrap{grid-template-columns:1fr}#an{position:static;order:-1;max-height:none}}.m{color:var(--mu);margin:4px 0}#rt td,#cmp td,#bt td{font-family:inherit}li{margin:5px 0;line-height:1.4}
+</style></head><body>
+<h1>Verna 1.6 CRDi OBD dashboard <span style="font-size:13px;font-weight:500;margin-left:10px"><i id="dot" style="display:inline-block;width:11px;height:11px;border-radius:50%;background:#c62828;vertical-align:middle;margin-right:5px"></i><span id="ct">Disconnected from the car</span></span></h1>
+<div class="bar">
+<button class="p" id="bc">Connect Bluetooth</button><button id="bd">Demo</button>
+<input id="lb" placeholder="Session label (e.g. sluggish)" size="24">
+<button id="bl" disabled>Start logging</button><button id="bs" disabled>Download CSV</button><button id="bx" disabled>Download Excel</button>
+</div>
+<div id="st">Not connected.</div><div id="al"></div><div id="g"></div>
+<table id="ot"></table><pre id="lg"></pre>
+<script>
+const $=s=>document.querySelector(s);
+const M={rpm:['RPM','rpm',0],boost:['Boost (MAP − baro)','bar',2],load:['Engine load','%',0],maf:['MAF','g/s',1],map:['MAP (absolute)','kPa',0],rail:['Rail pressure','bar',0],egr:['EGR commanded','%',1],egrerr:['EGR error','%',1],lam:['Lambda (O2)','',2],ped:['Pedal','%',0],ect:['Coolant','°C',0],iat:['Intake air','°C',0],baro:['Barometric','kPa',0],volt:['Module voltage','V',2],fuel:['Fuel rate','L/h',1],spd:['Speed','km/h',0]};
+// pid:[key, decoder, fast?]
+const P={'0C':['rpm',(a,b)=>(a*256+b)/4,1],'04':['load',a=>a*100/255,1],'0B':['map',a=>a,1],'10':['maf',(a,b)=>(a*256+b)/100,1],'23':['rail',(a,b)=>(a*256+b)/10,1],'2C':['egr',a=>a*100/255,1],'2D':['egrerr',a=>a*100/128-100,1],'24':['lam',(a,b)=>(a*256+b)*2/65536,1],'49':['ped',a=>a*100/255,1],'5E':['fuel',(a,b)=>(a*256+b)/20,1],'0D':['spd',a=>a,0],'05':['ect',a=>a-40,0],'0F':['iat',a=>a-40,0],'33':['baro',a=>a,0],'42':['volt',(a,b)=>(a*256+b)/1000,0]};
+const RNG=new Set(['00','20','40','60','80','A0','C0']);
+let V={},H={},raw={},sup=new Set(),rows=[],logging=false,run=false,T0=performance.now(),ch={w:null},buf='',pend=null,q=Promise.resolve(),demoT=null,L=[];
+$('#g').innerHTML=Object.entries(M).map(([k,m])=>`<div class="t"><b>${m[0]}</b><span id="v-${k}">—</span><small>${m[1]}</small><canvas id="c-${k}" width="300" height="34"></canvas></div>`).join('');
+const lg=s=>{L.push(s);if(L.length>40)L.shift();$('#lg').textContent=L.join('\n')};
+function setV(k,v){V[k]=v;const h=H[k]||(H[k]=[]);h.push([performance.now()/1000,v]);if(h.length>1200)h.shift()}
+function onN(e){buf+=new TextDecoder().decode(e.target.value);if(buf.includes('>')&&pend){const r=buf.replace(/>/g,'');buf='';const p=pend;pend=null;p(r)}}
+function cmd(c,t=4000){return q=q.then(()=>new Promise(async res=>{buf='';const to=setTimeout(()=>{pend=null;res('TIMEOUT')},t);pend=r=>{clearTimeout(to);res(r)};const d=new TextEncoder().encode(c+'\r');try{ch.w.properties.writeWithoutResponse?await ch.w.writeValueWithoutResponse(d):await ch.w.writeValue(d)}catch(e){clearTimeout(to);pend=null;res('ERR')}}))}
+function parse(pid,r){const s=r.replace(/\s/g,'').toUpperCase();const i=s.indexOf('41'+pid);if(i<0)return null;const h=s.slice(i+4),b=[];for(let k=0;k+1<h.length;k+=2){const v=parseInt(h.substr(k,2),16);if(isNaN(v))break;b.push(v)}return b.length?b:null}
+async function rd(p){const r=await cmd('01'+p+'1');lg('01'+p+' → '+r.replace(/\s+/g,' ').trim());const b=parse(p,r);if(!b)return;const d=P[p];if(d){const v=d[1](b[0],b[1],b[2],b[3]);if(isFinite(v)){setV(d[0],v);if((d[0]==='map'||d[0]==='baro')&&V.map!=null)setV('boost',(V.map-(V.baro??101))/100)}}else raw['pid_'+p]=b.map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function loop(){let n=0;const S=[...sup],fast=S.filter(p=>P[p]&&P[p][2]),slow=S.filter(p=>P[p]&&!P[p][2]),oth=S.filter(p=>!P[p]&&!RNG.has(p));
+while(run){for(const p of fast)await rd(p);if(n%6===0)for(const p of slow)await rd(p);if(n%15===0)for(const p of oth)await rd(p);n++;tick();await new Promise(r=>setTimeout(r,30))}}
+async function conn(){try{
+if(!(navigator.bluetooth||navigator.webble)){$('#st').textContent='Safari and Chrome on iPhone and iPad have no Bluetooth access. On iPhone (iOS 26 or later) install the free WebBLE app and turn on its Safari extension, or use the Bluefy browser. Otherwise use Chrome or Edge on Windows or Android. You can still import CSV logs below.';return}
+const dev=await (navigator.bluetooth||navigator.webble).requestDevice({acceptAllDevices:true,optionalServices:[0xFFF0,0xFFE0,0x18F0,'e7810a71-73ae-499d-8c15-faa9aef0c3f2','49535343-fe7d-4ae5-8fa9-9fafd205e455']});
+$('#st').textContent='Connecting to '+(dev.name||'device')+'…';
+const g=await dev.gatt.connect();let n=null,w=null;
+for(const s of await g.getPrimaryServices())for(const c of await s.getCharacteristics()){const y=c.properties;if(!n&&(y.notify||y.indicate))n=c;if(!w&&(y.write||y.writeWithoutResponse))w=c}
+if(!n||!w)throw new Error('No serial-style BLE characteristics found. The adapter may be classic Bluetooth, which browsers cannot use.');
+await n.startNotifications();n.addEventListener('characteristicvaluechanged',onN);ch.w=w;
+dev.addEventListener('gattserverdisconnected',()=>{run=false;$('#st').textContent='Disconnected.'});
+run=true;T0=performance.now();$('#st').textContent='Initialising ELM327 and detecting protocol (up to ~15 s)…';
+for(const c of['ATZ','ATE0','ATL0','ATS0','ATH0','ATAT1','ATSP0'])lg(c+' → '+(await cmd(c,c==='ATZ'?5000:2500)).trim());
+for(const base of['00','20','40','60','80','A0']){const b=parse(base,await cmd('01'+base,15000));if(!b||b.length<4)break;const m=((b[0]<<24)|(b[1]<<16)|(b[2]<<8)|b[3])>>>0;for(let i=0;i<32;i++)if((m>>>(31-i))&1)sup.add((parseInt(base,16)+i+1).toString(16).toUpperCase().padStart(2,'0'));if(!(m&1))break}
+if(!sup.size)throw new Error('Adapter answered but no PIDs were found. Check ignition is on; see the log below.');
+$('#st').textContent='Connected. Supported PIDs: '+[...sup].join(' ');$('#bl').disabled=false;loop()
+}catch(e){$('#st').textContent='Error: '+e.message}}
+function alerts(){const{load,egr,lam,rpm}=V,a=[];const f1=load>=90&&egr>=10&&rpm>=1500&&rpm<=2600,f2=load>=90&&lam>0&&lam<=1.3&&rpm>=1200;if(f1)a.push('EGR open under heavy load');if(f2)a.push('Air-limited: fuel held back to keep lambda');return[a,f1?1:0,f2?1:0]}
+function tick(){const[a,f1,f2]=alerts();$('#al').innerHTML=a.map(x=>`<span class="chip">${x}</span>`).join('');if(logging){rows.push({source:demoT?'Demo':'Car',ts:new Date().toISOString(),sec:((performance.now()-T0)/1000).toFixed(2),label:$('#lb').value,...V,...raw,egr_open_heavy_load:f1,air_limited:f2});$('#bs').disabled=false}}
+function spark(c,h){const x=c.getContext('2d'),W=c.width,Hh=c.height,n=performance.now()/1000;x.clearRect(0,0,W,Hh);const d=h.filter(p=>p[0]>n-60);if(d.length<2)return;let lo=Math.min(...d.map(p=>p[1])),hi=Math.max(...d.map(p=>p[1]));if(hi===lo){hi+=1;lo-=1}x.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue('--ac').trim();x.lineWidth=1.5;x.beginPath();d.forEach((p,i)=>{const px=(p[0]-(n-60))/60*W,py=Hh-3-(p[1]-lo)/(hi-lo)*(Hh-6);i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke()}
+setInterval(()=>{for(const k in M){if(V[k]!=null){$('#v-'+k).textContent=V[k].toFixed(M[k][2]);spark($('#c-'+k),H[k])}}
+$('#ot').innerHTML=Object.entries(raw).map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('')},300);
+function csv(){const ks=[...new Set(rows.flatMap(r=>Object.keys(r)))],e=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};const s=[ks.join(',')].concat(rows.map(r=>ks.map(k=>e(r[k])).join(','))).join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:'text/csv'}));a.download='obd_'+($('#lb').value||'log').replace(/\W+/g,'_')+'_'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.csv';a.click()}
+function demo(){if(demoT){clearInterval(demoT);demoT=null;$('#bd').textContent='Demo';return}$('#bd').textContent='Stop demo';$('#bl').disabled=false;T0=performance.now();const t0=T0;
+demoT=setInterval(()=>{const t=(performance.now()-t0)/1000,ph=t%20,pull=ph>8&&ph<16,r=pull?1200+(ph-8)*290:800+30*Math.sin(t);
+setV('rpm',r);setV('load',pull?96:30);setV('map',101+(pull?Math.max(0,(r-1400)/1600*90):0));setV('baro',101);setV('boost',(V.map-101)/100);setV('maf',(pull?r/38:10));setV('rail',280+(pull?(r-800)*.5:0));setV('egr',pull&&r<2400?12.9:4.7);setV('egrerr',0);setV('lam',pull?1.2:2);setV('ped',pull?80:15);setV('ect',40+Math.min(50,t/6));setV('iat',32);setV('volt',14.1);setV('fuel',pull?r/250:1);tick()},200)}
+$('#bc').onclick=conn;$('#bd').onclick=demo;$('#bs').onclick=csv;
+$('#bl').onclick=()=>{logging=!logging;if(logging)rows=[];$('#bl').textContent=logging?'Stop logging':'Start logging'};
+</script>
+<section>
+<h2>Run history</h2>
+<div class="bar"><button id="re">End current run</button><button id="rx">Export history (JSON)</button></div>
+<div class="bar"><label>Import a Car Scanner or dashboard CSV (works in Safari, no Bluetooth needed): <input type="file" id="imp" accept=".csv,text/csv" multiple></label></div>
+<p class="m">A run starts automatically when the engine turns and is saved when it stops (kept in this browser). Open the same file in the same browser to see your history.</p>
+<p class="m" id="life"></p><table id="rt"></table><div id="rep"></div>
+<h2>Compare two runs</h2>
+<div class="bar"><select id="ca"></select><select id="cb"></select><button id="cc">Compare</button></div><table id="cmp"></table>
+<h2>PIDs found on this car</h2><p class="m">A PID is a standard numbered request for one reading. This lists what your ECU says it supports, with the latest value.</p><table id="pt"></table>
+<h2>Signal lab (read-only)</h2>
+<p class="m">Reads standard fault codes and self-tests (Mode 06 holds per-cylinder misfire counts on cars that support them), and can scan the engine computer for manufacturer data IDs. Injector corrections and cylinder balance are not standard, so the scan looks for them rather than assuming where they are. Only read requests are sent, never clear, write, reset or control commands.</p>
+<div class="bar"><button id="l1">Protocol + raw extended PIDs</button><button id="l2">Fault codes</button><button id="l3">Mode 06 self-tests</button></div>
+<div class="bar"><select id="pre"><option value="0100-04FF">Hyundai-style data blocks 0100–04FF</option><option value="0500-08FF">0500–08FF</option><option value="1000-13FF">1000–13FF</option><option value="2000-23FF">2000–23FF</option><option value="F100-F1FF">F100–F1FF (identification only)</option></select> Engine data IDs (hex) <input id="s0" value="0100" size="5">to<input id="s1" value="01FF" size="5"><button id="l4">Scan</button><button id="l6">Track found IDs</button><button id="l5">Stop</button><button id="l7">Analyse</button><button id="l8">Download lab JSON</button></div>
+<div class="bar">Injector mapping: data ID <input id="md" size="5" placeholder="01A3"><select id="mw"><option value="2">4 × 16-bit</option><option value="1">4 × 8-bit</option></select>scale <input id="msc" value="1" size="4"><button id="mb">Use for Injectors 1–4</button><button id="mc">Clear</button></div>
+<pre id="lab"></pre>
+</section>
+<script>
+(()=>{
+const Q=s=>document.querySelector(s),fx=(x,d=0)=>x==null||!isFinite(x)?'—':x.toFixed(d),esc=s=>String(s||'').replace(/</g,'&lt;');
+const av=a=>{a=a.filter(v=>v!=null&&isFinite(v));return a.length?a.reduce((s,x)=>s+x,0)/a.length:null},md=a=>{a=a.filter(v=>v!=null&&isFinite(v)).sort((x,y)=>x-y);return a.length?a[a.length>>1]:null};
+const OK=/^(ATZ|ATE0|ATL0|ATS[01]|ATH[01]|ATAT1|ATSP0|ATDPN?|ATRV|ATI|ATSH7E0|ATSH7DF|01[0-9A-F]{2}1?|0[37A]|06[0-9A-F]{2}|22[0-9A-F]{4})$/i;const _cmd=cmd;cmd=(c,t)=>OK.test(c)?_cmd(c,t):Promise.resolve('BLOCKED');
+let paused=false;const _rd=rd;rd=async p=>{while(paused)await new Promise(r=>setTimeout(r,150));return _rd(p)};
+M.ratio=['Air-charge ratio','×',2];
+Q('#g').insertAdjacentHTML('beforeend','<div class="t"><b>Air-charge ratio (from MAF)</b><span id="v-ratio">—</span><small>× unboosted</small><canvas id="c-ratio" width="300" height="34"></canvas></div>');
+const ratio=()=>{const{maf,rpm,iat,baro}=V;if(!(rpm>500&&maf>0))return null;return maf/(1.582*rpm/120*((baro||101)/(0.287*((iat??35)+273.15)))*0.85)};
+let runs=[];try{runs=JSON.parse(localStorage.getItem('obdRuns')||'[]')}catch(e){}
+let cur=null,lastAct=0,lastPt=0;const _tick=tick;
+tick=()=>{_tick();const r=ratio();if(r!=null)setV('ratio',r);const n=performance.now();
+if(V.rpm>300){lastAct=n;if(!cur){cur={id:Date.now(),start:new Date().toISOString(),label:demoT?'demo':Q('#lb').value,t0:n,pts:[]};lastPt=0}
+if(n-lastPt>=2000){lastPt=n;const g=k=>V[k]==null?null:+(+V[k]).toFixed(2);cur.pts.push([+((n-cur.t0)/1000).toFixed(1),g('rpm'),g('ped'),g('load'),g('maf'),g('egr'),g('lam'),g('rail'),g('ect'),g('volt'),g('spd'),g('ratio'),g('thr')])}}};
+setInterval(()=>{if(cur&&performance.now()-lastAct>15000)endRun()},3000);addEventListener('beforeunload',()=>endRun());
+function save(){for(;;){try{localStorage.setItem('obdRuns',JSON.stringify(runs));return}catch(e){if(runs.length<2)return;runs.pop()}}}
+function endRun(){if(!cur)return;const c=cur;cur=null;if(c.pts.length<15)return;c.label=c.label||Q('#lb').value;c.dur=c.pts[c.pts.length-1][0];c.s=summ(c.pts);c.s.fuelL=c.fuel||0;c.s.km=c.km||0;runs.unshift(c);while(runs.length>15)runs.pop();save();drawRuns()}
+function summ(p){const hv=p.filter(x=>x[3]>=80&&x[1]>=1200&&(x[2]==null||x[2]>=40));
+const bd=(lo,hi)=>{const b=hv.filter(x=>x[1]>=lo&&x[1]<hi),pc=f=>b.length?b.filter(f).length/b.length*100:null;return{n:b.length,ratio:av(b.map(x=>x[11])),maf:av(b.map(x=>x[4])),rail:av(b.map(x=>x[7])),egr:pc(x=>x[5]>=10),lim:pc(x=>x[6]>0&&x[6]<=1.3)}};
+const pl=[];let st=null,low=true;
+for(const x of p){const d=x[2];if(d==null)continue;if(d<30){low=true;if(st){st.end=x[0];pl.push(st);st=null}}
+if(low&&d>=40&&!st){st={t:x[0],hit:null,mx:0};low=false}
+if(st){if(!st.hit&&x[11]>=1.5)st.hit={dt:x[0]-st.t,rpm:x[1]};st.mx=Math.max(st.mx,x[11]||0)}}
+if(st){st.end=p[p.length-1][0];pl.push(st)}
+const P=pl.filter(q=>q.end-q.t>=4),lo=hv.filter(x=>x[1]<2300);
+return{dur:p[p.length-1][0],maxRpm:Math.max(...p.map(x=>x[1]||0)),maxSpd:Math.max(...p.map(x=>x[10]||0)),hv:hv.length,full:p.filter(x=>x[2]>=70&&x[3]>=80).length,bands:[bd(1200,1800),bd(1800,2300),bd(2300,2800),bd(2800,9999)],pulls:P.length,spoolRpm:md(P.filter(q=>q.hit).map(q=>q.hit.rpm)),spoolDt:md(P.filter(q=>q.hit).map(q=>q.hit.dt)),miss:P.filter(q=>!q.hit).length,peak:Math.max(0,...p.map(x=>x[11]||0)),railPk:Math.max(0,...p.map(x=>x[7]||0)),mafPk:Math.max(0,...p.map(x=>x[4]||0)),egrLow:lo.length?lo.filter(x=>x[5]>=10).length/lo.length*100:null,ect:av(p.map(x=>x[8])),thr:av(hv.map(x=>x[12])),vMin:Math.min(99,...p.map(x=>x[9]).filter(v=>v!=null))}}
+function say(s){const o=[],m=s.bands[1];
+if(s.hv<5)o.push('Not enough hard-acceleration data in this run. Do 3–4 pulls in 3rd gear from about 1,200 to 3,500 rpm with the pedal well down.');
+if(s.pulls)o.push(`<b>Turbo response:</b> ${s.pulls} acceleration pull(s). Air flow reached 1.5× the unboosted level at a median of ${fx(s.spoolRpm)} rpm, ${fx(s.spoolDt,1)} s after the pedal went down${s.miss?`; ${s.miss} pull(s) never got there`:''}. A healthy 1.6 CRDi VGT should be well boosted by about 2,000 rpm (rule of thumb, not a Hyundai spec).`);
+if(m.n)o.push(`<b>Air supply at 1,800–2,300 rpm under load:</b> ${fx(m.ratio,2)}× unboosted air (${fx(m.maf,1)} g/s). Low values here that recover after a long drive point to the turbo or the EGR.`);
+if(s.egrLow!=null)o.push(`<b>EGR:</b> open (10% or more) in ${fx(s.egrLow)}% of hard-acceleration samples below 2,300 rpm. That is normal on this ECU map; it only matters if air flow is lower than in a run where the car felt fine.`);
+if(m.lim!=null)o.push(`<b>Fuel limited by air:</b> lambda stayed at or below 1.3 in ${fx(m.lim)}% of 1,800–2,300 rpm load samples, meaning the ECU held fuel back because air was short.`);
+o.push(`<b>Fuel pressure:</b> rail peaked at ${fx(s.railPk)} bar (your earlier healthy-looking runs reached about 1,300–1,450 bar).`);
+if(s.thr!=null)o.push(`<b>Throttle position under hard acceleration:</b> averaged ${fx(s.thr)}%. Compare this with a run where the car felt fine; a valve that stays closed while you are sluggish could be starving the engine of air.`);o.push(`<b>Basics:</b> coolant averaged ${fx(s.ect)}°C; lowest battery voltage while running ${fx(s.vMin,1)} V; ${s.full} full-throttle samples.`);if(s.fuelL>0.05)o.push(`<b>Fuel:</b> ${fx(s.fuelL,2)} L over ${fx(s.km,1)} km (about ${fx(s.km/s.fuelL,1)} km/L), estimated from air flow and lambda, so treat it as approximate.`);return o}
+const nm=['1,200–1,800','1,800–2,300','2,300–2,800','2,800+'];
+function show(i){const r=runs[i],s=r.s;Q('#rep').innerHTML=`<h3>Report: ${new Date(r.start).toLocaleString()} ${esc(r.label)}</h3><ul>${say(s).map(x=>'<li>'+x+'</li>').join('')}</ul><table id="bt"><tr><td>rpm band</td><td>samples</td><td>air ratio</td><td>air g/s</td><td>EGR open %</td><td>rail bar</td><td>air-limited %</td></tr>${s.bands.map((b,k)=>`<tr><td>${nm[k]}</td><td>${b.n}</td><td>${fx(b.ratio,2)}</td><td>${fx(b.maf,1)}</td><td>${fx(b.egr)}</td><td>${fx(b.rail)}</td><td>${fx(b.lim)}</td></tr>`).join('')}</table>`}
+function drawRuns(){Q('#rt').innerHTML='<tr><td>Date</td><td>Label</td><td>Length</td><td>Max rpm</td><td>Pulls</td><td>Turbo 1.5× at</td><td>km/L</td><td></td></tr>'+runs.map((r,i)=>`<tr><td>${new Date(r.start).toLocaleString()}</td><td>${esc(r.label)||'—'}</td><td>${fx(r.dur/60,1)} min</td><td>${fx(r.s.maxRpm)}</td><td>${r.s.pulls}</td><td>${fx(r.s.spoolRpm)} rpm</td><td>${r.s.fuelL>0.05?fx(r.s.km/r.s.fuelL,1):'—'}</td><td><button data-v="${i}">Report</button> <button data-d="${i}">Delete</button></td></tr>`).join('');
+const o=runs.map((r,i)=>`<option value="${i}">${new Date(r.start).toLocaleString()} ${esc(r.label)}</option>`).join('');Q('#ca').innerHTML=o;Q('#cb').innerHTML=o;if(runs.length>1)Q('#cb').value=1;const FL=runs.reduce((a,r)=>a+(r.s.fuelL||0),0),KM=runs.reduce((a,r)=>a+(r.s.km||0),0);Q('#life').textContent=FL>0.5?'Average economy across saved runs: '+fx(KM/FL,1)+' km/L over '+fx(KM)+' km (estimated).':''}
+Q('#rt').onclick=e=>{const b=e.target;if(b.dataset.v!=null)show(+b.dataset.v);if(b.dataset.d!=null){runs.splice(+b.dataset.d,1);save();drawRuns();Q('#rep').innerHTML=''}};
+const MT=[['Acceleration pulls',s=>s.pulls,0],['Turbo reaches 1.5× at (rpm)',s=>s.spoolRpm,0],['…seconds after pedal',s=>s.spoolDt,1],['Air ratio 1,800–2,300 rpm',s=>s.bands[1].ratio,2],['Air ratio 2,300–2,800 rpm',s=>s.bands[2].ratio,2],['Peak air ratio',s=>s.peak,2],['Peak air flow (g/s)',s=>s.mafPk,0],['EGR open under load below 2,300 rpm (%)',s=>s.egrLow,0],['Fuel limited by air, 1,800–2,300 rpm (%)',s=>s.bands[1].lim,0],['Peak rail pressure (bar)',s=>s.railPk,0],['Throttle position under load (%)',s=>s.thr,0]];
+Q('#cc').onclick=()=>{const a=runs[+Q('#ca').value],b=runs[+Q('#cb').value];if(!a||!b)return;Q('#cmp').innerHTML='<tr><td></td><td>A</td><td>B</td><td>B − A</td></tr>'+MT.map(([n,f,d])=>{const x=f(a.s),y=f(b.s);return`<tr><td>${n}</td><td>${fx(x,d)}</td><td>${fx(y,d)}</td><td>${x!=null&&y!=null?fx(y-x,d):'—'}</td></tr>`}).join('')};
+Q('#re').onclick=endRun;
+Q('#rx').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(runs)],{type:'application/json'}));a.download='obd_run_history.json';a.click()};
+// ---- signal lab ----
+const lab=s=>{const e=Q('#lab');e.textContent+=s+'\n';e.scrollTop=e.scrollHeight},LAB={};
+const hb=r=>{const o=[];for(let l of r.split(/[\r\n]+/)){l=l.trim().toUpperCase();if(!l)continue;if(l.includes(':'))l=l.split(':')[1];else if(/^[0-9A-F]{3}$/.test(l))continue;l=l.replace(/\s/g,'');if(/[^0-9A-F]/.test(l))continue;for(let i=0;i+1<l.length;i+=2)o.push(parseInt(l.substr(i,2),16))}return o};
+const DT={P0087:'rail pressure too low',P0088:'rail pressure too high',P0201:'injector circuit cyl 1',P0202:'injector circuit cyl 2',P0203:'injector circuit cyl 3',P0204:'injector circuit cyl 4',P0234:'turbo overboost',P0299:'turbo underboost',P0301:'misfire cyl 1',P0302:'misfire cyl 2',P0303:'misfire cyl 3',P0304:'misfire cyl 4',P0401:'EGR flow insufficient',P0402:'EGR flow excessive',P0403:'EGR circuit',P0045:'turbo boost control circuit',P2263:'turbo boost performance'};
+const need=()=>run?true:(lab('Connect to the car first.'),false);
+Q('#l1').onclick=async()=>{if(!need())return;LAB.ext={};lab('Protocol: '+(await cmd('ATDP')).trim()+' (#'+(await cmd('ATDPN')).trim()+')');await cmd('ATH1');for(const p of['0170','016A','0169','016B','016F','0187','0165']){const r=(await cmd(p,3000)).replace(/\s+/g,' ').trim();LAB.ext[p]=r;lab(p+' → '+r)}await cmd('ATH0')};
+Q('#l2').onclick=async()=>{if(!need())return;LAB.dtc={};for(const m of['03','07','0A']){const r=await cmd(m,8000),nmx={'03':'Stored','07':'Pending','0A':'Permanent'}[m];LAB.dtc[m]=r.replace(/\s+/g,' ').trim();let b=hb(r);const i=b.indexOf(parseInt(m,16)+64);if(i<0){lab(nmx+': '+LAB.dtc[m]);continue}b=b.slice(i+1);if(b.length%2)b=b.slice(1);const c=[];for(let k=0;k+1<b.length;k+=2){if(!b[k]&&!b[k+1])continue;c.push('PCBU'[b[k]>>6]+((b[k]>>4)&3)+(b[k]&15).toString(16).toUpperCase()+b[k+1].toString(16).toUpperCase().padStart(2,'0'))}lab(nmx+': '+(c.length?c.map(x=>x+(DT[x]?' ('+DT[x]+')':'')).join(', '):'none'))}};
+Q('#l3').onclick=async()=>{if(!need())return;LAB.m6=[];const mids=[];for(const base of['00','20','40','60','80','A0','C0']){const b=hb(await cmd('06'+base,8000)),i=b.indexOf(0x46);if(i<0||b.length<i+6)break;const m=((b[i+2]<<24)|(b[i+3]<<16)|(b[i+4]<<8)|b[i+5])>>>0,bs=parseInt(base,16);for(let k=0;k<32;k++)if((m>>>(31-k))&1)mids.push(bs+k+1);if(!(m&1))break}
+lab('Mode 06 test groups reported: '+(mids.length?mids.map(x=>x.toString(16).toUpperCase()).join(' '):'none (this ECU may not support Mode 06)'));
+for(const mid of mids.filter(x=>x%32!==0).slice(0,30)){const h=mid.toString(16).toUpperCase().padStart(2,'0'),b=hb(await cmd('06'+h,5000)),i=b.indexOf(0x46);if(i<0)continue;const d=b.slice(i+1);for(let k=0;k+8<d.length;k+=9){const w=j=>d[k+j]*256+d[k+j+1],row={mid:h,tid:d[k+1],val:w(3),min:w(5),max:w(7)};LAB.m6.push(row);lab(`MID ${h}${mid>=0xA1&&mid<=0xAC?' (misfire, cylinder '+(mid-0xA0)+')':''} TID ${row.tid.toString(16)}: value ${row.val} (limits ${row.min}–${row.max})`)}}};
+let stop=false,found={},tracking=false,S=[];
+const fnd=(b,d)=>b.findIndex((x,k)=>x===0x62&&b[k+1]===d>>8&&b[k+2]===(d&255));
+Q('#l5').onclick=()=>{stop=true;tracking=false};
+Q('#l4').onclick=async()=>{if(!need())return;const pn=(await cmd('ATDPN')).replace(/[^0-9A-F]/gi,'').replace(/^A/i,'')[0];if(!'68'.includes(pn||'x')){lab('Data-ID scan needs 11-bit CAN; this car reports protocol '+pn+'. Send me the protocol line from the first button.');return}
+const a=parseInt(Q('#s0').value,16),z=Math.min(parseInt(Q('#s1').value,16),a+1023);if(!(a>=0&&z>=a)){lab('Enter a valid hex range.');return}
+paused=true;stop=false;await cmd('ATSH7E0');lab(`Scanning engine ECU data IDs ${a.toString(16)}–${z.toString(16)} (read-only)…`);let n=0;
+for(let d=a;d<=z&&!stop;d++){const h=d.toString(16).toUpperCase().padStart(4,'0'),b=hb(await cmd('22'+h,1200)),i=fnd(b,d);if(i>=0){found[h]=b.slice(i+3);n++;lab(h+' → '+found[h].map(x=>x.toString(16).padStart(2,'0')).join(' ')+(found[h].length==4||found[h].length==8?'   ← could be 4 per-cylinder values (try it in the Injector mapping box)':''))}}
+await cmd('ATSH7DF');paused=false;LAB.found=found;lab(`Done. ${n} data IDs answered. Drive a bit, press Track, then Analyse.`)};
+Q('#l6').onclick=async()=>{const ks=Object.keys(found).slice(0,12);if(!ks.length){lab('Scan first.');return}paused=false;await cmd('ATSH7E0');tracking=true;S=[];stop=false;lab('Tracking '+ks.length+' IDs… drive normally, then press Stop and Analyse.');
+while(tracking&&!stop){const row={};for(const h of ks){const b=hb(await cmd('22'+h,1200)),i=fnd(b,parseInt(h,16));if(i>=0)row[h]=b.slice(i+3)}S.push({d:row,v:{rpm:V.rpm,ped:V.ped,load:V.load,maf:V.maf,rail:V.rail,ratio:V.ratio,lam:V.lam,ect:V.ect}})}
+await cmd('ATSH7DF');lab('Tracking stopped: '+S.length+' samples.')};
+const pr=(x,y)=>{const mx=av(x),my=av(y);let a=0,b=0,c=0;for(let i=0;i<x.length;i++){a+=(x[i]-mx)*(y[i]-my);b+=(x[i]-mx)**2;c+=(y[i]-my)**2}return b&&c?a/Math.sqrt(b*c):0};
+Q('#l7').onclick=()=>{if(S.length<30){lab('Need at least 30 tracked samples.');return}const T={rpm:'engine speed',ped:'pedal',load:'engine load',maf:'air flow',rail:'rail pressure',ratio:'air-charge ratio (a true boost-pressure ID would follow this)',lam:'lambda',ect:'coolant temperature'},res=[],cons=[];
+for(const h of Object.keys(found)){const rows=S.filter(s=>s.d[h]);if(rows.length<30)continue;const L=found[h].length;let ch=false;
+for(let j=0;j<L;j++)for(const w of[1,2]){if(j+w>L)continue;const ser=rows.map(s=>w==1?s.d[h][j]:s.d[h][j]*256+s.d[h][j+1]);if(Math.min(...ser)!==Math.max(...ser))ch=true;for(const t in T){const tv=rows.map(s=>s.v[t]);if(tv.some(v=>v==null))continue;const r=pr(ser,tv);if(Math.abs(r)>=0.8)res.push([Math.abs(r),`ID ${h} byte${w==2?'s':''} ${j}${w==2?'–'+(j+1):''} follows ${T[t]} (r=${r.toFixed(2)})`])}}
+if(!ch)cons.push(h)}
+res.sort((a,b)=>b[0]-a[0]);lab(res.length?res.slice(0,15).map(x=>x[1]).join('\n'):'No data ID bytes clearly follow rpm, pedal, load, air flow or rail pressure.');
+if(cons.length)lab('Never changed during tracking (fixed values, or slowly learned ones such as injector corrections): '+cons.join(', '));LAB.tracked=S.length};
+Q('#l8').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({LAB,samples:S.slice(0,400)})],{type:'application/json'}));a.download='obd_lab_results.json';a.click()};
+
+// ---- fuel, boost, O2, cylinders ----
+const _s=setV;let mn=1e9,mx=-1e9;
+setV=(k,v)=>{if(k==='map'){mn=Math.min(mn,v);mx=Math.max(mx,v)}if(k==='boost'&&mx-mn<8)return;_s(k,v)};
+delete P['5E'];
+P['24'][1]=(a,b,c,d)=>{if(c!=null)_s('o2v',(c*256+d)*8/65536);return(a*256+b)*2/65536};
+const tl=[['o2v','O2 sensor voltage','V',2],['fuelUsed','Fuel used this run (est.)','L',2],['kmpl','Economy now (est.)','km/L',1],['kmplAvg','Average economy, this run','km/L',1],['cyl1','Cylinder 1 misfires','count',0],['cyl2','Cylinder 2 misfires','count',0],['cyl3','Cylinder 3 misfires','count',0],['cyl4','Cylinder 4 misfires','count',0],['inj1','Injector 1','raw',0],['inj2','Injector 2','raw',0],['inj3','Injector 3','raw',0],['inj4','Injector 4','raw',0],['thr','Throttle position','%',0],['tact','Throttle actuator (commanded)','%',0],['ped2','Pedal sensor 2','%',0]];
+tl.forEach(([k,n,u,d])=>M[k]=[n,u,d]);
+Q('#g').insertAdjacentHTML('beforeend',tl.map(([k,n,u])=>`<div class="t"><b>${n}</b><span id="v-${k}">—</span><small>${u}</small><canvas id="c-${k}" width="300" height="34"></canvas></div>`).join(''));
+const lbl=(k,t)=>{Q('#v-'+k).parentNode.querySelector('b').textContent=t};
+lbl('lam','Lambda (wideband O2)');lbl('fuel','Fuel rate (est. from air flow)');
+const _t2=tick;let lt=performance.now(),ek=null;
+tick=()=>{_t2();const n=performance.now(),dt=Math.min((n-lt)/1000,3);lt=n;const{maf,lam,rpm,spd,ratio:r}=V;
+const real=mx-mn>=8;lbl('boost',real?'Boost (MAP − baro)':'Boost (estimated from air flow)');if(!real&&r!=null)_s('boost',Math.max(0,(r-1)*(V.baro||101)/100));
+if(rpm>300&&maf>0&&lam>0.9){const fr=maf/(14.5*(lam>=1.95?3:Math.min(lam,6)))*3600/830;_s('fuel',fr);if(cur){cur.fuel=(cur.fuel||0)+fr*dt/3600;cur.km=(cur.km||0)+(spd||0)*dt/3600;_s('fuelUsed',cur.fuel)}if(spd>3){const k=Math.min(spd/fr,40);ek=ek==null?k:ek+(k-ek)*Math.min(dt/5,1);_s('kmpl',ek)}else ek=null;if(cur&&cur.fuel>0.02&&cur.km>0.1)_s('kmplAvg',cur.km/cur.fuel)}};
+let m6=null;
+async function cyl(){if(!run||paused||demoT)return;if(m6==null){const raw=await cmd('06A0',6000);if(/TIMEOUT|ERR/.test(raw))return;const b=hb(raw),i=b.indexOf(0x46),m=i>=0&&b.length>=i+6?((b[i+2]<<24)|(b[i+3]<<16)|(b[i+4]<<8)|b[i+5])>>>0:0;m6=[0,1,2,3].map(k=>(m>>>(31-k))&1);if(!m6.some(x=>x)){for(let k=1;k<5;k++)Q('#v-cyl'+k).textContent='n/a';lab('Cylinder misfire counters (Mode 06 A1–A4) are not reported by this ECU. Use the Mode 06 button to see what it does report.')}}
+for(let k=0;k<4;k++)if(m6[k]){const b=hb(await cmd('06A'+(k+1),4000)),i=b.indexOf(0x46);if(i<0)continue;const d=b.slice(i+1);let v=null;for(let j=0;j+8<d.length;j+=9)if(d[j+1]===0x0C||v==null)v=d[j+3]*256+d[j+4];if(v!=null)_s('cyl'+(k+1),v)}}
+setInterval(cyl,15000);
+if(!(navigator.bluetooth||navigator.webble))Q('#st').textContent='Not connected. This browser cannot use Bluetooth by itself (Safari and Chrome on iPhone/iPad cannot). Live connection needs Chrome or Edge on Windows or Android, the Bluefy browser, or the WebBLE app on iPhone. Importing CSV logs and Demo work everywhere.';
+let wl=null;const getWl=async()=>{try{if(navigator.wakeLock)wl=await navigator.wakeLock.request('screen')}catch(e){}};Q('#bc').addEventListener('click',getWl);Q('#bd').addEventListener('click',getWl);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&(run||demoT))getWl()});
+Q('#pre').onchange=e=>{const[a,z]=e.target.value.split('-');Q('#s0').value=a;Q('#s1').value=z};
+
+// ---- injector mapping ----
+let MAP=[];try{MAP=JSON.parse(localStorage.getItem('obdMap')||'[]')}catch(e){}
+const IJ=['inj1','inj2','inj3','inj4'],ijNA=()=>IJ.forEach(k=>Q('#v-'+k).textContent='n/a');ijNA();
+const wd=(b,o,w)=>{if(o+w>b.length)return null;let v=w==2?b[o]*256+b[o+1]:b[o];const m=w==2?32768:128;return v>=m?v-2*m:v};
+async function mapPoll(){if(!run||paused||demoT||!MAP.length)return;await cmd('ATSH7E0');for(const m of MAP){const b=hb(await cmd('22'+m.did,1500)),i=fnd(b,parseInt(m.did,16));if(i<0)continue;const d=b.slice(i+3);IJ.forEach((k,j)=>{const v=wd(d,j*m.w,m.w);if(v!=null)_s(k,v*m.sc)})}await cmd('ATSH7DF')}
+setInterval(mapPoll,3000);
+Q('#mb').onclick=()=>{const did=Q('#md').value.trim().toUpperCase().padStart(4,'0'),w=+Q('#mw').value,sc=parseFloat(Q('#msc').value)||1;if(!/^[0-9A-F]{4}$/.test(did)){lab('Enter a 4-digit hex data ID.');return}MAP=[{did,w,sc}];try{localStorage.setItem('obdMap',JSON.stringify(MAP))}catch(e){}lab(`Injectors 1–4 now read from data ID ${did} as ${w==2?'16-bit':'8-bit'} signed values × ${sc}. These are unverified raw values until we confirm the ID.`)};
+Q('#mc').onclick=()=>{MAP=[];try{localStorage.removeItem('obdMap')}catch(e){}ijNA();lab('Injector mapping cleared.')};
+// ---- tile categories ----
+const CAT=[['Engine health','ect volt'],['Driving','rpm spd load'],['Throttle & pedal','ped ped2 thr tact'],['Air & turbo','maf map boost ratio iat baro'],['EGR','egr egrerr'],['Fuel system & economy','rail fuel fuelUsed kmpl kmplAvg'],['Oxygen sensor','lam o2v'],['Cylinders (misfire counts)','cyl1 cyl2 cyl3 cyl4'],['Injectors','inj1 inj2 inj3 inj4']];
+const G=Q('#g');G.style.display='block';
+CAT.forEach(([n,ks])=>{const d=document.createElement('details'),sm=document.createElement('summary'),gr=document.createElement('div');d.open=true;sm.textContent=n;gr.className='grid';ks.split(' ').forEach(k=>{const e=Q('#v-'+k);if(e)gr.appendChild(e.parentNode)});d.append(sm,gr);G.appendChild(d)});
+P['11']=['thr',a=>a*100/255,1];P['4C']=['tact',a=>a*100/255,1];P['4A']=['ped2',a=>a*100/255,0];P['0B'][2]=0;
+
+// ---- live analysis panel ----
+const AN=document.createElement('aside');AN.id='an';AN.innerHTML='<h2>Live analysis</h2><div id="ov"></div><div id="rows"></div><p class="m">Thresholds are rules of thumb taken from your own earlier logs, not Hyundai specifications. Judgments only apply under heavy load.</p>';
+AN.insertBefore(Q('#al'),Q('#rows'));
+const WR=document.createElement('div');WR.id='wrap';G.parentNode.insertBefore(WR,G);WR.append(G,AN);
+const RT=[[800,480],[1000,620],[1250,790],[1500,880],[1750,1030],[2000,1150],[2250,1240],[2500,1350],[2750,1390],[3000,1440]];
+const rexp=x=>{if(x<=RT[0][0])return RT[0][1];for(let i=1;i<RT.length;i++)if(x<=RT[i][0]){const[a,b]=RT[i-1],[c,d]=RT[i];return b+(d-b)*(x-a)/(c-a)}return RT[RT.length-1][1]};
+const PU={cur:null,last:null};let lowPed=true;
+function trackPull(){const n=performance.now(),{ped,ratio:r,rpm}=V;if(ped==null||!(rpm>300))return;
+if(ped<30){if(PU.cur){PU.last=PU.cur;PU.cur=null}lowPed=true}else if(lowPed&&ped>=40&&!PU.cur){PU.cur={t0:n,hit:null,mx:0};lowPed=false}
+if(PU.cur){if(!PU.cur.hit&&r>=1.5)PU.cur.hit={dt:(n-PU.cur.t0)/1000,rpm};PU.cur.mx=Math.max(PU.cur.mx,r||0)}}
+const _t3=tick;tick=()=>{_t3();trackPull()};
+function analyse(){const{rpm,load,ped,ratio:r,egr,egrerr,lam,rail,thr,tact,ect,volt,kmpl,kmplAvg,cyl1,cyl2,cyl3,cyl4}=V;
+if(!(rpm>300)){Q('#ov').innerHTML='<div class="ar"><b>Waiting for the engine</b><span>Connect or start Demo. Analysis begins when rpm is above idle.</span></div>';Q('#rows').innerHTML='';return}
+const heavy=load>=80&&rpm>=1200&&(ped==null||ped>=40),R=[];let bad=0,warn=0;
+const add=(t,c,x)=>{R.push(`<div class="ar ${c}"><b>${t}</b><span>${x}</span></div>`);if(c==='bd')bad++;if(c==='wa')warn++};
+if(r!=null){if(heavy&&rpm>=1800)add('Air supply',r<1.3?'bd':r<1.5?'wa':'ok',r<1.3?`Only ${fx(r,2)}× unboosted air at ${fx(rpm)} rpm under load. Low for this engine; compare with a recovered run.`:r<1.5?`${fx(r,2)}× at ${fx(rpm)} rpm under load, still building.`:`${fx(r,2)}× unboosted air at ${fx(rpm)} rpm. Healthy.`);else add('Air supply','ok',`${fx(r,2)}× unboosted. ${heavy?'Below 1,800 rpm, still building.':'Not under heavy load, so no judgment.'}`)}
+const c=PU.cur,l=PU.last;
+if(c){const secs=(performance.now()-c.t0)/1000;add('Turbo response',c.hit?(c.hit.rpm>2800?'bd':c.hit.rpm>2500?'wa':'ok'):(secs>4?'bd':secs>2.5?'wa':'ok'),c.hit?`Pull in progress. 1.5× air reached at ${fx(c.hit.rpm)} rpm after ${fx(c.hit.dt,1)} s.`:`Pull in progress (${fx(secs,1)} s). 1.5× air not reached yet.`)}
+else if(l)add('Turbo response',l.hit?(l.hit.rpm>2800?'bd':l.hit.rpm>2500?'wa':'ok'):'bd',l.hit?`Last pull reached 1.5× air at ${fx(l.hit.rpm)} rpm after ${fx(l.hit.dt,1)} s.`:`Last pull never reached 1.5× air (peak ${fx(l.mx,2)}×).`);
+else add('Turbo response','','Press the pedal firmly to measure a pull.');
+if(egr!=null)add('EGR',heavy&&egr>=10?'wa':'ok',heavy&&egr>=10?`Open at ${fx(egr,1)}% under heavy load at ${fx(rpm)} rpm. Normal map below about 2,300 rpm, but it displaces part of your air.`:`Commanded ${fx(egr,1)}%.`);
+if(egrerr!=null&&Math.abs(egrerr)>5)add('EGR position',Math.abs(egrerr)>10?'bd':'wa',`Actual position is ${fx(Math.abs(egrerr),1)}% off the command. Watch for a sticking valve.`);
+if(lam!=null&&lam>0)add('Fuel limit',heavy&&lam<=1.3?'wa':'ok',heavy&&lam<=1.3?`The ECU is holding fuel back (lambda ${fx(lam,2)}). Air is the limit, not fuel.`:`Lambda ${fx(lam,2)}.`);
+if(rail!=null){const e=rexp(rpm),q=rail/e;add('Rail pressure',heavy&&q<0.8?'bd':heavy&&q<0.9?'wa':'ok',`${fx(rail)} bar; about ${fx(e)} bar is typical at this rpm under load in your earlier log.`)}
+if(thr!=null){const d=tact!=null?Math.abs(thr-tact):0;add('Throttle',d>20?'wa':'ok',`Position ${fx(thr)}%${tact!=null?`, commanded ${fx(tact)}%`:''}.${d>20?' Actual differs from command.':''}`)}
+if(ect!=null&&ect<70)add('Engine temperature','wa',`${fx(ect)}°C, still warming. Do not judge performance yet.`);
+if(volt!=null&&volt<12)add('Charging','wa',`${fx(volt,1)} V while running. Many cars lower charging to about 12.5 V during acceleration; below 12 V is worth checking.`);
+const cy=[cyl1,cyl2,cyl3,cyl4].filter(x=>x!=null);if(cy.length)add('Cylinders',cy.some(x=>x>0)?'bd':'ok',cy.some(x=>x>0)?`Misfire counts: ${[cyl1,cyl2,cyl3,cyl4].map((x,i)=>'C'+(i+1)+' '+(x??'—')).join(', ')}.`:'No misfires counted.');
+if(kmpl!=null||kmplAvg!=null)add('Economy','',`${fx(kmpl,1)} km/L now, ${fx(kmplAvg,1)} km/L average this run (estimated).`);
+const pat=heavy&&rpm>=1800&&r!=null&&r<1.3&&lam>0&&lam<=1.3;
+Q('#ov').innerHTML=`<div class="ar ${bad?'bd':warn?'wa':'ok'}"><b>${pat?'Sluggish pattern: low air under load while fuel is held back':bad?'Attention needed':warn?'Watch':'Looks normal'}</b><span>${bad} red, ${warn} amber${heavy?' · heavy load now':' · not under heavy load'}</span></div>`;
+Q('#rows').innerHTML=R.join('')}
+setInterval(analyse,500);analyse();
+const crcT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=b=>{let c=0xFFFFFFFF;for(const x of b)c=crcT[(c^x)&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0};
+function zipStore(files){const enc=new TextEncoder(),parts=[],cd=[];let off=0;
+for(const[n,t]of files){const nb=enc.encode(n),db=enc.encode(t),c=crc32(db);
+const lh=new DataView(new ArrayBuffer(30));lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint32(14,c,true);lh.setUint32(18,db.length,true);lh.setUint32(22,db.length,true);lh.setUint16(26,nb.length,true);
+parts.push(new Uint8Array(lh.buffer),nb,db);
+const ch=new DataView(new ArrayBuffer(46));ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint32(16,c,true);ch.setUint32(20,db.length,true);ch.setUint32(24,db.length,true);ch.setUint16(28,nb.length,true);ch.setUint32(42,off,true);
+cd.push(new Uint8Array(ch.buffer),nb);off+=30+nb.length+db.length}
+let cs=0;cd.forEach(x=>cs+=x.length);const e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
+return new Blob([...parts,...cd,new Uint8Array(e.buffer)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})}
+const colL=i=>{let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=((i-1)/26)|0}return s};
+const xe=v=>String(v).replace(/[<>&"\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]||''));
+function sheetXml(head,data){const row=(r,vals,st)=>'<row r="'+r+'">'+vals.map((v,i)=>{if(v==null||v==='')return'';const ref=colL(i)+r,s=st?' s="1"':'';return typeof v==='number'&&isFinite(v)?'<c r="'+ref+'"'+s+'><v>'+v+'</v></c>':'<c r="'+ref+'" t="inlineStr"'+s+'><is><t xml:space="preserve">'+xe(v)+'</t></is></c>'}).join('')+'</row>';
+let x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+head.map((h,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+Math.min(60,Math.max(12,String(h).length*0.9))+'" customWidth="1"/>').join('')+'</cols><sheetData>';
+x+=row(1,head,1);data.forEach((d,i)=>{x+=row(i+2,d)});return x+'</sheetData></worksheet>'}
+function xlsx(sheets){const H='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',n=sheets.length,NS='http://schemas.openxmlformats.org/';
+const f=[['[Content_Types].xml',H+'<Types xmlns="'+NS+'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sheets.map((s,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>'],
+['_rels/.rels',H+'<Relationships xmlns="'+NS+'package/2006/relationships"><Relationship Id="rId1" Type="'+NS+'officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+['xl/workbook.xml',H+'<workbook xmlns="'+NS+'spreadsheetml/2006/main" xmlns:r="'+NS+'officeDocument/2006/relationships"><sheets>'+sheets.map((s,i)=>'<sheet name="'+xe(s[0])+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('')+'</sheets></workbook>'],
+['xl/_rels/workbook.xml.rels',H+'<Relationships xmlns="'+NS+'package/2006/relationships">'+sheets.map((s,i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+NS+'officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join('')+'<Relationship Id="rId'+(n+1)+'" Type="'+NS+'officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+['xl/styles.xml',H+'<styleSheet xmlns="'+NS+'spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>']];
+sheets.forEach((s,i)=>f.push(['xl/worksheets/sheet'+(i+1)+'.xml',sheetXml(s[1],s[2])]));return zipStore(f)}
+
+
+// ---- connection indicator, demo handling, readable exports, PID guide ----
+const PN={'01':'Monitor status since codes cleared (warning light, fault count, readiness)','04':'Calculated engine load','05':'Coolant temperature','0B':'Intake manifold pressure (MAP)','0C':'Engine speed','0D':'Vehicle speed','0F':'Intake air temperature','10':'Mass air flow (MAF)','11':'Throttle position','13':'Oxygen sensors present','1C':'OBD standard the car conforms to','1F':'Run time since engine start','21':'Distance driven with warning light on','22':'Fuel rail pressure (relative)','23':'Fuel rail pressure (absolute)','24':'Wideband O2 sensor 1: lambda and voltage','2C':'Commanded EGR','2D':'EGR error','30':'Warm-ups since codes cleared','31':'Distance since codes cleared','33':'Barometric pressure','3E':'Catalyst temperature, bank 1 sensor 2','41':'Monitor status this drive cycle','42':'Control module (ECU) voltage','45':'Relative throttle position','49':'Accelerator pedal position D','4A':'Accelerator pedal position E','4C':'Commanded throttle actuator','4F':'Maximum values for sensor readings','50':'Maximum air flow rate','5E':'Engine fuel rate','65':'Auxiliary inputs and outputs','66':'MAF sensor (extended)','67':'Coolant temperature (extended)','68':'Intake air temperature sensors','69':'Commanded EGR and EGR error (diesel)','6A':'Commanded diesel intake air flow control','6B':'EGR temperature','6C':'Commanded throttle actuator control','6D':'Fuel pressure control system','6E':'Injection pressure control system','6F':'Turbocharger compressor inlet pressure','70':'Boost pressure control','71':'Variable geometry turbo (VGT) control','72':'Wastegate control','73':'Exhaust pressure','74':'Turbocharger speed','75':'Turbocharger A temperature','76':'Turbocharger B temperature','77':'Charge air cooler temperature','78':'Exhaust gas temperature, bank 1','79':'Exhaust gas temperature, bank 2','7A':'Diesel particulate filter, bank 1','7B':'Diesel particulate filter, bank 2','7C':'Diesel particulate filter temperature','7F':'Engine run time (extended)','81':'Engine run time for emission devices','82':'Engine run time for emission devices (2)','83':'NOx sensor','85':'NOx control system','86':'Particulate matter sensor','87':'Intake manifold absolute pressure (extended)'};
+const pnote=p=>{const n=parseInt(p,16);if(n>=0x65&&n<=0x87)return'Listed as supported but returned no data on this car.';return({'0B':'Stuck at 101 kPa on this car, so not a real boost reading.','3E':'Fixed value, likely a placeholder.','45':'Always 0 on this car.','4C':'Stayed 0 while driving.','11':'Follows pedal demand and load closely.','30':'Maxed out: codes not cleared recently.','31':'Maxed out: codes not cleared recently.','4F':'Always 0.','50':'Always 0.','5E':'Not used: returned a constant.'})[p]||''};
+const pval=p=>P[p]&&V[P[p][0]]!=null?fx(V[P[p][0]],2)+' '+(M[P[p][0]]?M[P[p][0]][1]:''):(raw['pid_'+p]||'');
+const pids=()=>[...sup].filter(p=>!RNG.has(p)).sort();
+setInterval(()=>{Q('#pt').innerHTML=sup.size?'<tr><td>PID</td><td>Meaning</td><td>Latest value</td><td>Note</td></tr>'+pids().map(p=>`<tr><td>0x${p}</td><td>${PN[p]||'Manufacturer or unknown'}</td><td>${pval(p)}</td><td>${pnote(p)}</td></tr>`).join(''):'<tr><td>Connect to the car to list the PIDs it reports.</td></tr>'},1500);
+let lastTk=0;const _t4=tick;tick=()=>{_t4();lastTk=performance.now()};
+setInterval(()=>{const n=performance.now(),er=Q('#st').textContent.startsWith('Error');let c='#c62828',t='Disconnected from the car';
+if(demoT){c='#e0a100';t='Demo mode (simulated data)'}else if(er){t='Connection failed'}else if(run&&sup.size){if(n-lastTk>8000){c='#e0a100';t='Connected, but no data for 8 s'}else{c='#1b8a3a';t='Connected to the car'}}else if(run){c='#e0a100';t='Connecting…'}
+Q('#dot').style.background=c;Q('#ct').textContent=t;Q('#bx').disabled=!rows.length},500);
+const killDemo=()=>{demo();Object.keys(V).forEach(k=>delete V[k]);Object.keys(H).forEach(k=>delete H[k])};
+Q('#bd').onclick=()=>{if(run&&!demoT){alert('Demo mode is for testing without the car. Reload the page to use it, so simulated numbers do not mix with real readings.');return}demo();if(!demoT){Object.keys(V).forEach(k=>delete V[k]);Object.keys(H).forEach(k=>delete H[k])}};
+Q('#bc').addEventListener('click',()=>{if(demoT)killDemo()});
+Q('#bl').onclick=()=>{if(!logging&&demoT){if(confirm('Demo mode is on, so the numbers are simulated.\n\nOK = turn demo off and log the car\nCancel = log the demo data anyway')){killDemo();if(!run){alert('Demo is off. Connect to the car, then press Start logging.');return}}}
+logging=!logging;if(logging)rows=[];Q('#bl').textContent=logging?'Stop logging':'Start logging'};
+const COLS=[['ts','Time'],['sec','Elapsed (s)'],['source','Source (Car or Demo)'],['label','Session label'],['rpm','Engine speed (rpm)'],['spd','Vehicle speed (km/h)'],['load','Engine load (%)'],['ped','Accelerator pedal 1 (%)'],['ped2','Accelerator pedal 2 (%)'],['thr','Throttle position / demand (%)'],['tact','Throttle actuator commanded (%)'],['maf','Air flow, MAF (g/s)'],['map','Manifold pressure, MAP (kPa)'],['baro','Barometric pressure (kPa)'],['boost','Boost, estimated (bar)'],['ratio','Air-charge ratio (x unboosted)'],['iat','Intake air temperature (°C)'],['egr','EGR commanded (%)'],['egrerr','EGR error (%)'],['rail','Fuel rail pressure (bar)'],['fuel','Fuel rate, estimated (L/h)'],['fuelUsed','Fuel used this run, estimated (L)'],['kmpl','Economy now, estimated (km/L)'],['kmplAvg','Economy average, estimated (km/L)'],['lam','Lambda (wideband O2)'],['o2v','O2 sensor voltage (V)'],['ect','Coolant temperature (°C)'],['volt','ECU voltage (V)'],['cyl1','Cylinder 1 misfires'],['cyl2','Cylinder 2 misfires'],['cyl3','Cylinder 3 misfires'],['cyl4','Cylinder 4 misfires'],['inj1','Injector 1 (raw)'],['inj2','Injector 2 (raw)'],['inj3','Injector 3 (raw)'],['inj4','Injector 4 (raw)'],['egr_open_heavy_load','Flag: EGR open under heavy load (1 = yes)'],['air_limited','Flag: fuel held back by lack of air (1 = yes)']];
+const p2=n=>String(n).padStart(2,'0'),fmt=d=>d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+' '+p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds());
+function tbl(){const ks=new Set();rows.forEach(r=>Object.keys(r).forEach(k=>ks.add(k)));const cols=COLS.filter(c=>ks.has(c[0])),known=new Set(COLS.map(c=>c[0])),pk=[...ks].filter(k=>k.startsWith('pid_')).sort(),ot=[...ks].filter(k=>!known.has(k)&&!k.startsWith('pid_'));
+const head=cols.map(c=>c[1]).concat(ot,pk.map(k=>'PID 0x'+k.slice(4)+' raw hex: '+(PN[k.slice(4)]||'')));
+const data=rows.map(r=>cols.map(c=>{const v=r[c[0]];return c[0]==='ts'?fmt(new Date(v)):c[0]==='sec'?+v:typeof v==='number'?+v.toFixed(3):v}).concat(ot.map(k=>r[k]),pk.map(k=>r[k]==null?'':String(r[k]))));return{head,data}}
+const dl=(b,n)=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click()},fname=()=>'obd_'+(Q('#lb').value||'log').replace(/\W+/g,'_')+'_'+fmt(new Date()).replace(/[: ]/g,'-');
+Q('#bs').onclick=()=>{const{head,data}=tbl(),e=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};dl(new Blob(['\ufeff'+[head.map(e).join(',')].concat(data.map(r=>r.map(e).join(','))).join('\r\n')],{type:'text/csv;charset=utf-8'}),fname()+'.csv')};
+Q('#bx').onclick=()=>{const{head,data}=tbl();dl(xlsx([['Log',head,data],['PID guide',['PID','Meaning','Latest value','Note'],pids().map(p=>['0x'+p,PN[p]||'',pval(p),pnote(p)])]]),fname()+'.xlsx')};
+
+// ---- import CSV logs (works in Safari) ----
+const csvParse=t=>{const rows=[];let r=[],f='',q=false;for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}else if(c==='"')q=true;else if(c===','){r.push(f);f=''}else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;r.push(f);f='';rows.push(r);r=[]}else f+=c}if(f!==''||r.length){r.push(f);rows.push(r)}return rows};
+const IM=[['rpm',/^engine (rpm \(|speed)/],['spd',/^vehicle speed/],['load',/engine load/],['maf',/maf air flow|air flow, maf/],['egr',/^(commanded egr|egr commanded)/],['rail',/rail press/],['lam',/equivalence ratio|^lambda/],['ect',/coolant temp/],['baro',/barometric/],['iat',/intake air temp/],['volt',/control module voltage|ecu voltage/],['ped',/pedal position d|accelerator pedal 1/],['thr',/^throttle position/]];
+const tod=s=>{const m=/(\d+):(\d+):(\d+(?:\.\d+)?)\s*$/.exec(s||'');return m?+m[1]*3600+ +m[2]*60+ +m[3]:null};
+function importCsv(text,name,mod){const R=csvParse(text.replace(/^\ufeff/,'')),H0=R[0].map(h=>h.trim().toLowerCase()),col={};IM.forEach(([k,re])=>{const i=H0.findIndex(h=>re.test(h));if(i>=0)col[k]=i});
+let ti=H0.indexOf('elapsed (s)');const el=ti>=0;if(!el)ti=H0.indexOf('time');
+if(col.rpm==null||col.maf==null||ti<0)throw new Error('Needs engine speed, air flow and a time column.');
+const kpa=col.rail!=null&&/kpa/.test(H0[col.rail]),c2={},pts=[];let t0=null,last=-9,day=0,prev=null;
+for(let i=1;i<R.length;i++){const r=R[i];if(r.length<3)continue;let tt=el?parseFloat(r[ti]):tod(r[ti]);if(tt==null||isNaN(tt))continue;if(!el){if(prev!=null&&tt+day<prev-1)day+=86400;tt+=day;prev=tt}
+for(const k in col){const v=parseFloat(r[col[k]]);if(!isNaN(v))c2[k]=v}
+if(isNaN(parseFloat(r[col.maf]))||c2.rpm==null)continue;if(t0==null)t0=tt;const t=tt-t0;if(t-last<1.9)continue;last=t;
+const iat=c2.iat??40,baro=c2.baro??101,rho=baro/(0.287*(iat+273.15)),ratio=c2.rpm>500?c2.maf/(1.582*c2.rpm/120*rho*0.85):null,g=(v,d=2)=>v==null?null:+v.toFixed(d);
+pts.push([g(t,1),g(c2.rpm,0),g(c2.ped),g(c2.load),g(c2.maf),g(c2.egr),g(c2.lam),kpa&&c2.rail!=null?g(c2.rail/100,0):g(c2.rail),g(c2.ect),g(c2.volt),g(c2.spd),g(ratio),g(c2.thr)])}
+if(pts.length<15)throw new Error('Not enough rows with engine speed and air flow.');
+return{id:Date.now()+Math.random(),start:new Date(mod||Date.now()).toISOString(),label:'Imported: '+name,pts,dur:pts[pts.length-1][0],s:summ(pts),imported:true}}
+Q('#imp').onchange=async e=>{for(const f of e.target.files){try{runs.unshift(importCsv(await f.text(),f.name,f.lastModified));while(runs.length>15)runs.pop();save();drawRuns();show(0);Q('#rep').scrollIntoView({behavior:'smooth'})}catch(x){alert(f.name+': '+x.message)}}e.target.value=''};
+drawRuns();
+})();
+</script></body></html>
